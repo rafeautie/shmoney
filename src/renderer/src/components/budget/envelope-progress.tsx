@@ -2,6 +2,7 @@ import type { EnvelopeSummary } from '@shared/budgets'
 import { Amount } from '@/components/amount'
 import { PaceBar } from '@/components/pace-bar'
 import { Badge } from '@/components/ui/badge'
+import { DRILL_LABEL, DRILL_TARGET } from '@/components/reports/use-drill'
 import { cn } from '@/lib/utils'
 
 /** Spent against fill, with the month's elapsed share as the pace in the current month. */
@@ -86,27 +87,30 @@ export function EnvelopeProgressRow({
   )
 }
 
-/** The envelope's name as a quiet link to the month's spending in it. */
+/** A name that opens the month's spending in its envelopes; plain text when it can't. */
 export function EnvelopeName({
   name,
   onDrill,
   className
 }: {
   name: string
-  onDrill: () => void
+  onDrill?: () => void
   className?: string
 }) {
+  if (!onDrill) return <span className={cn('block truncate', className)}>{name}</span>
   return (
     <button
       type="button"
+      aria-label={`${name}: show this month's transactions`}
       title="Show this month's transactions"
       onClick={onDrill}
       className={cn(
-        'block max-w-full min-w-0 cursor-pointer truncate text-left underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-none',
+        DRILL_TARGET,
+        'block max-w-full min-w-0 truncate rounded-sm text-left focus-visible:ring-2 focus-visible:ring-ring/50',
         className
       )}
     >
-      {name}
+      <span className={DRILL_LABEL}>{name}</span>
     </button>
   )
 }

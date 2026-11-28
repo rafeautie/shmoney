@@ -1,4 +1,5 @@
 import type { EnvelopeSummary } from '@shared/budgets'
+import type { OnBudgetDrill } from '@/components/reports/use-drill'
 import { EnvelopeActionsMenu, EnvelopeFill } from '@/components/budget/envelope-fields'
 import { Amount } from '@/components/amount'
 import { BalanceBadge, EnvelopeMeter, EnvelopeName } from '@/components/budget/envelope-progress'
@@ -14,12 +15,12 @@ export function EnvelopeCard({
   budgetedIds,
   onDrill
 }: {
-  onDrill: (categoryIds: number[]) => void
   envelope: EnvelopeSummary
   month: string
   currency: string
   pace: number | null
   budgetedIds: number[]
+  onDrill?: OnBudgetDrill
 }) {
   return (
     <Card className="gap-0 py-4">
@@ -28,7 +29,7 @@ export function EnvelopeCard({
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <EnvelopeName
               name={envelope.categoryName}
-              onDrill={() => onDrill([envelope.categoryId])}
+              onDrill={onDrill && (() => onDrill([envelope.categoryId]))}
               className="text-base font-semibold tracking-tight"
             />
             <BalanceBadge balance={envelope.balance} currency={currency} />

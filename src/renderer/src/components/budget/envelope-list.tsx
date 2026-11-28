@@ -1,6 +1,7 @@
 import { Fragment } from 'react'
 import { groupEnvelopes, type BudgetSummary } from '@shared/budgets'
 import { Amount } from '@/components/amount'
+import type { OnBudgetDrill } from '@/components/reports/use-drill'
 import { EnvelopeActionsMenu, EnvelopeFill } from '@/components/budget/envelope-fields'
 import { BalanceBadge, EnvelopeBar, EnvelopeName } from '@/components/budget/envelope-progress'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -14,7 +15,7 @@ export function EnvelopeList({
   className
 }: {
   summary: BudgetSummary
-  onDrill: (categoryIds: number[]) => void
+  onDrill?: OnBudgetDrill
   pace: number | null
   className?: string
 }) {
@@ -41,7 +42,7 @@ export function EnvelopeList({
                 <TableCell>
                   <EnvelopeName
                     name={section.groupName ?? 'Ungrouped'}
-                    onDrill={() => onDrill(section.envelopes.map((e) => e.categoryId))}
+                    onDrill={onDrill && (() => onDrill(section.envelopes.map((e) => e.categoryId)))}
                   />
                 </TableCell>
                 <TableCell className="tabular-nums">
@@ -65,7 +66,7 @@ export function EnvelopeList({
                   <TableCell>
                     <EnvelopeName
                       name={envelope.categoryName}
-                      onDrill={() => onDrill([envelope.categoryId])}
+                      onDrill={onDrill && (() => onDrill([envelope.categoryId]))}
                     />
                   </TableCell>
                   <TableCell>

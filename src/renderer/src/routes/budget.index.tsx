@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { groupEnvelopes, monthPace, type BudgetSummary } from '@shared/budgets'
-import { budgetDrillFilters } from '@shared/report-drill'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { HugeiconsIcon } from '@hugeicons/react'
@@ -12,7 +11,7 @@ import { EnvelopeList } from '@/components/budget/envelope-list'
 import { SectionHeader } from '@/components/budget/envelope-section'
 import { Amount } from '@/components/amount'
 import { DrillSheetHost } from '@/components/reports/drill-sheet'
-import { useOpenTransactions } from '@/components/reports/drill-context'
+import { useBudgetDrill } from '@/components/reports/use-drill'
 import { StatCards, type Stat } from '@/components/stat-cards'
 import { ViewToggle } from '@/components/view-toggle'
 import { Button } from '@/components/ui/button'
@@ -66,9 +65,7 @@ function BudgetContent() {
   const nextDisabled = !hasEnvelopes || month >= maxMonth
   const pace = summary === undefined ? null : monthPace(summary.month)
   // drill the month the numbers are for, not one the picker has moved past
-  const openTransactions = useOpenTransactions()
-  const onDrill = (categoryIds: number[]) =>
-    openTransactions(budgetDrillFilters(summary?.month ?? month, categoryIds))
+  const onDrill = useBudgetDrill(summary?.month ?? month, hasEnvelopes)
 
   return (
     // full-height flex column so the envelope table can bleed to the app
@@ -150,7 +147,7 @@ function BudgetContent() {
           <div className="space-y-8 px-page pb-page">
             {groupEnvelopes(summary.envelopes).map((section) => (
               <section key={section.groupId ?? 'ungrouped'} className="space-y-3">
-                <SectionHeader section={section} currency={summary.currency} />
+                <SectionHeader section={section} currency={summary.currency} onDrill={onDrill} />
                 <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
                   {section.envelopes.map((envelope) => (
                     <EnvelopeCard
