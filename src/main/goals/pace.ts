@@ -63,8 +63,16 @@ export function computePace(input: PaceInput): GoalPace {
   // the goal has all of the target day, so overdue starts once the day ends
   const deadline = endOfDay(parseLocalDay(targetDate))
   const deadlineSec = Math.floor(deadline.getTime() / 1000)
-  const span = deadlineSec - startedAt
-  const fraction = span > 0 ? Math.min(1, Math.max(0, (now - startedAt) / span)) : 1
+  // One installment per calendar month, the same count neededPerMonth divides
+  // by, with the month it started in free. Savings land in lumps, so a smooth
+  // line would read a fresh goal, or a monthly saver between deposits, as behind.
+  const startDate = new Date(startedAt * 1000)
+  const installments = Math.max(1, differenceInCalendarMonths(deadline, startDate))
+  const due =
+    now > deadlineSec
+      ? installments
+      : Math.min(installments, Math.max(0, differenceInCalendarMonths(nowDate, startDate) - 1))
+  const fraction = due / installments
   const expectedByNow = baselineAmount + (targetAmount - baselineAmount) * fraction
 
   const status: GoalStatus =

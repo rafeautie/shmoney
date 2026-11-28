@@ -201,7 +201,7 @@ describe('update_goal', () => {
     expect(p.after).toEqual({ targetAmount: 6000, targetDate: '2027-06-30', archived: false })
     expect(p.pace.before.neededPerMonth).toBeCloseTo(3500 / 6, 2)
     expect(p.pace.after.neededPerMonth).toBeCloseTo(3500 / 9, 2)
-    expect(p.pace.before.status).toBe('Behind')
+    expect(p.pace.before.status).toBe('On track')
     expect(p.pace.after.status).toBe('On track')
     expect(p.currency).toBe('USD')
     expect(out.result.summary).toBe(

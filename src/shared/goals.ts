@@ -29,7 +29,7 @@ export const GOAL_STATUS_TONE: Record<GoalStatus, 'accent' | 'destructive' | 'mu
 export interface GoalPace {
   remaining: number
   status: GoalStatus
-  /** the pace line at now; null without a target date */
+  /** the monthly pace line's current step; null without a target date */
   expectedByNow: number | null
   /** null when reached, overdue, or undated */
   neededPerMonth: number | null
