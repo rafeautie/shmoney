@@ -38,6 +38,48 @@ describe('computePace status', () => {
     expect(computePace({ ...base, progress: 1_000_000 }).status).toBe('behind')
   })
 
+  it('keeps a goal on track through the month it started in', () => {
+    const fresh = { ...base, startedAt: sec(2026, 7, 10), now: sec(2026, 7, 28) }
+    expect(computePace(fresh).status).toBe('on-track')
+    expect(computePace(fresh).expectedByNow).toBe(0)
+  })
+
+  it('holds the pace line flat within a month', () => {
+    const early = computePace({ ...base, now: sec(2026, 7, 2) }).expectedByNow
+    const late = computePace({ ...base, now: sec(2026, 7, 30) }).expectedByNow
+    expect(late).toBe(early)
+  })
+
+  it('does not ask for a share of a partial creation month', () => {
+    const lateStart = { ...base, startedAt: sec(2026, 7, 31), now: sec(2026, 8, 1) }
+    expect(computePace(lateStart).status).toBe('on-track')
+    expect(computePace({ ...lateStart, now: sec(2026, 8, 31) }).status).toBe('on-track')
+  })
+
+  it('falls behind once a full month passes without its installment', () => {
+    const goal = { ...base, startedAt: sec(2026, 7, 10), now: sec(2026, 9, 2) }
+    expect(computePace(goal).status).toBe('behind')
+    // 12M over the 5 calendar months to December: one installment is due
+    expect(computePace(goal).expectedByNow).toBe(12_000_000 / 5)
+  })
+
+  it('stays on track saving exactly the monthly figure it asks for', () => {
+    const start = { ...base, startedAt: sec(2026, 1, 20), now: sec(2026, 1, 25) }
+    const installment = computePace(start).neededPerMonth!
+    const pace = computePace({ ...start, now: sec(2026, 3, 1), progress: installment })
+    expect(pace.status).toBe('on-track')
+  })
+
+  it('is on track through a same-month goal until it is overdue', () => {
+    const short = { ...base, startedAt: sec(2026, 7, 10), targetDate: '2026-07-25' }
+    expect(computePace({ ...short, now: sec(2026, 7, 25) }).status).toBe('on-track')
+    expect(computePace({ ...short, now: sec(2026, 7, 26) }).status).toBe('overdue')
+  })
+
+  it('expects the full target once overdue', () => {
+    expect(computePace({ ...base, now: sec(2027, 1, 5) }).expectedByNow).toBe(12_000_000)
+  })
+
   it('treats a target date that is today as not yet overdue', () => {
     const pace = computePace({ ...base, targetDate: '2026-07-01', progress: 1_000_000 })
     expect(pace.status).toBe('behind')
@@ -92,8 +134,8 @@ describe('computePace figures', () => {
 
   it('runs the pace line from the baseline to the target', () => {
     const pace = computePace({ ...base, baselineAmount: 6_000_000, progress: 6_000_000 })
-    expect(pace.expectedByNow).toBeGreaterThan(8_800_000)
-    expect(pace.expectedByNow).toBeLessThan(9_200_000)
+    // Jul 1: Feb through Jun are due, 5 of the 11 installments to December
+    expect(pace.expectedByNow).toBeCloseTo(6_000_000 + (6_000_000 * 5) / 11)
   })
 })
 
