@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { groupEnvelopes, monthPace, type BudgetSummary } from '@shared/budgets'
+import { budgetDrillFilters } from '@shared/report-drill'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { HugeiconsIcon } from '@hugeicons/react'
@@ -10,6 +11,8 @@ import { EnvelopeCard } from '@/components/budget/envelope-card'
 import { EnvelopeList } from '@/components/budget/envelope-list'
 import { SectionHeader } from '@/components/budget/envelope-section'
 import { Amount } from '@/components/amount'
+import { DrillSheetHost } from '@/components/reports/drill-sheet'
+import { useOpenTransactions } from '@/components/reports/drill-context'
 import { StatCards, type Stat } from '@/components/stat-cards'
 import { ViewToggle } from '@/components/view-toggle'
 import { Button } from '@/components/ui/button'
@@ -36,6 +39,14 @@ export const Route = createFileRoute('/budget/')({
 const MAX_MONTHS_AHEAD = 12
 
 function BudgetPage() {
+  return (
+    <DrillSheetHost>
+      <BudgetContent />
+    </DrillSheetHost>
+  )
+}
+
+function BudgetContent() {
   const [month, setMonth] = useState(currentMonth)
   const { budgetView, setBudgetView } = useBudgetView()
 
@@ -54,6 +65,10 @@ function BudgetPage() {
   const prevDisabled = !hasEnvelopes || (summary.minMonth !== null && month <= summary.minMonth)
   const nextDisabled = !hasEnvelopes || month >= maxMonth
   const pace = summary === undefined ? null : monthPace(summary.month)
+  // drill the month the numbers are for, not one the picker has moved past
+  const openTransactions = useOpenTransactions()
+  const onDrill = (categoryIds: number[]) =>
+    openTransactions(budgetDrillFilters(summary?.month ?? month, categoryIds))
 
   return (
     // full-height flex column so the envelope table can bleed to the app
@@ -124,7 +139,12 @@ function BudgetPage() {
           </Empty>
         </div>
       ) : budgetView === 'table' ? (
-        <EnvelopeList summary={summary} pace={pace} className={cn('min-h-0 flex-1', TABLE_SHEET)} />
+        <EnvelopeList
+          summary={summary}
+          pace={pace}
+          onDrill={onDrill}
+          className={cn('min-h-0 flex-1', TABLE_SHEET)}
+        />
       ) : (
         <ScrollArea className="min-h-0 flex-1">
           <div className="space-y-8 px-page pb-page">
@@ -140,6 +160,7 @@ function BudgetPage() {
                       budgetedIds={budgetedIds}
                       currency={summary.currency}
                       pace={pace}
+                      onDrill={onDrill}
                     />
                   ))}
                 </div>

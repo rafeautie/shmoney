@@ -85,3 +85,28 @@ export function EnvelopeProgressRow({
     </div>
   )
 }
+
+/** The envelope's name as a quiet link to the month's spending in it. */
+export function EnvelopeName({
+  name,
+  onDrill,
+  className
+}: {
+  name: string
+  onDrill: () => void
+  className?: string
+}) {
+  return (
+    <button
+      type="button"
+      title="Show this month's transactions"
+      onClick={onDrill}
+      className={cn(
+        'block max-w-full min-w-0 cursor-pointer truncate text-left underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-none',
+        className
+      )}
+    >
+      {name}
+    </button>
+  )
+}
