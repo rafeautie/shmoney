@@ -1,8 +1,9 @@
 import { Fragment } from 'react'
 import { groupEnvelopes, type BudgetSummary } from '@shared/budgets'
 import { Amount } from '@/components/amount'
+import type { OnBudgetDrill } from '@/components/reports/use-drill'
 import { EnvelopeActionsMenu, EnvelopeFill } from '@/components/budget/envelope-fields'
-import { BalanceBadge, EnvelopeBar } from '@/components/budget/envelope-progress'
+import { BalanceBadge, EnvelopeBar, EnvelopeName } from '@/components/budget/envelope-progress'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { cn, TABLE_BLEED } from '@/lib/utils'
@@ -10,9 +11,11 @@ import { cn, TABLE_BLEED } from '@/lib/utils'
 export function EnvelopeList({
   summary,
   pace,
+  onDrill,
   className
 }: {
   summary: BudgetSummary
+  onDrill?: OnBudgetDrill
   pace: number | null
   className?: string
 }) {
@@ -36,7 +39,12 @@ export function EnvelopeList({
           {groupEnvelopes(summary.envelopes).map((section) => (
             <Fragment key={section.groupId ?? 'ungrouped'}>
               <TableRow className="bg-muted/40 font-medium hover:bg-muted/40">
-                <TableCell>{section.groupName ?? 'Ungrouped'}</TableCell>
+                <TableCell>
+                  <EnvelopeName
+                    name={section.groupName ?? 'Ungrouped'}
+                    onDrill={onDrill && (() => onDrill(section.envelopes.map((e) => e.categoryId)))}
+                  />
+                </TableCell>
                 <TableCell className="tabular-nums">
                   <Amount
                     value={section.totals.spent}
@@ -56,7 +64,10 @@ export function EnvelopeList({
               {section.envelopes.map((envelope) => (
                 <TableRow key={envelope.categoryId}>
                   <TableCell>
-                    <span className="block truncate">{envelope.categoryName}</span>
+                    <EnvelopeName
+                      name={envelope.categoryName}
+                      onDrill={onDrill && (() => onDrill([envelope.categoryId]))}
+                    />
                   </TableCell>
                   <TableCell>
                     <EnvelopeBar
