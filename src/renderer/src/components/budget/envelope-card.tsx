@@ -97,9 +97,9 @@ function AvailableBreakdown({
     ['−', 'Spent this month', spent]
   ]
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-2.5">
       <p>Includes what rolled over from previous months, not just this month&apos;s fill.</p>
-      <dl className="grid grid-cols-[auto_1fr_auto] gap-x-2 tabular-nums">
+      <dl className="grid grid-cols-[auto_1fr_auto] gap-x-3 gap-y-0.5 tabular-nums">
         {rows.map(([op, label, value]) => (
           <div key={label} className="contents">
             <span aria-hidden className="opacity-60">
@@ -111,7 +111,7 @@ function AvailableBreakdown({
             </dd>
           </div>
         ))}
-        <div className="col-span-3 my-0.5 border-t border-current/20" />
+        <div className="col-span-3 my-1 border-t border-current/20" />
         <span aria-hidden className="opacity-60">
           =
         </span>
