@@ -24,6 +24,8 @@ const DAY = 86_400
 // a charge posts a few days after its authorization; allow a day of clock skew before
 const DAYS_BEFORE = 1
 const DAYS_AFTER = 14
+/** How long after its date a pending row can still find the charge that replaced it */
+export const PENDING_SETTLE_WINDOW_SECONDS = DAYS_AFTER * DAY
 // tips and fuel holds settle above the authorized amount
 const AMOUNT_TOLERANCE = 0.25
 const MIN_SIMILARITY = 0.5
@@ -59,9 +61,16 @@ export function descriptionSimilarity(a: string, b: string): number {
   return shared / Math.min(ta.size, tb.size)
 }
 
-function score(p: StoredPending, c: IncomingCandidate): number | null {
+function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
+  const list = map.get(key)
+  if (list) list.push(value)
+  else map.set(key, [value])
+}
+
+function score(p: StoredPending, c: IncomingCandidate): { score: number; similar: boolean } | null {
   if (p.amount === 0 || Math.sign(p.amount) !== Math.sign(c.amount)) return null
-  if (p.date && c.date) {
+  const dated = p.date > 0 && c.date > 0
+  if (dated) {
     const days = (c.date - p.date) / DAY
     if (days < -DAYS_BEFORE || days > DAYS_AFTER) return null
   }
@@ -69,13 +78,13 @@ function score(p: StoredPending, c: IncomingCandidate): number | null {
   const drift = Math.abs(c.amount - p.amount) / Math.abs(p.amount)
   if (!exact && drift > AMOUNT_TOLERANCE) return null
   const similarity = descriptionSimilarity(p.description, c.description)
-  // a changed amount needs the description to vouch for it; an exact one
-  // stands alone only when it's the sole candidate (checked by the caller)
-  if (!exact && similarity < MIN_SIMILARITY) return null
-  // an undated side can't be placed in the window, so its description must agree
-  if ((!p.date || !c.date) && similarity < MIN_SIMILARITY) return null
-  const distance = p.date && c.date ? Math.abs(c.date - p.date) / DAY : DAYS_AFTER
-  return (exact ? 2 : 1 - drift) + similarity - distance / 100
+  const similar = similarity >= MIN_SIMILARITY
+  // a changed amount, or an undated side that can't be placed in the window,
+  // needs the description to vouch for it. An exact amount stands alone only
+  // when it's the sole candidate (checked by the caller)
+  if ((!exact || !dated) && !similar) return null
+  const distance = dated ? Math.abs(c.date - p.date) / DAY : DAYS_AFTER
+  return { score: (exact ? 2 : 1 - drift) + similarity - distance / 100, similar }
 }
 
 /**
@@ -92,23 +101,22 @@ export function matchPendingRows(
 ): Map<number, string> {
   type Edge = { p: number; c: string; score: number; similar: boolean }
   const edges: Edge[] = []
+  const byPending = new Map<number, Edge[]>()
+  const byCandidate = new Map<string, Edge[]>()
   for (const p of pending) {
     for (const c of incoming) {
       const s = score(p, c)
       if (s === null) continue
-      const similar = descriptionSimilarity(p.description, c.description) >= MIN_SIMILARITY
-      edges.push({ p: p.id, c: c.simplefinId, score: s, similar })
+      const edge = { p: p.id, c: c.simplefinId, ...s }
+      edges.push(edge)
+      push(byPending, p.id, edge)
+      push(byCandidate, c.simplefinId, edge)
     }
   }
-
-  const byPending = new Map<number, Edge[]>()
-  const byCandidate = new Map<string, Edge[]>()
-  for (const e of edges) {
-    byPending.set(e.p, [...(byPending.get(e.p) ?? []), e])
-    byCandidate.set(e.c, [...(byCandidate.get(e.c) ?? []), e])
-  }
-  const viable = edges.filter(
-    (e) => e.similar || (byPending.get(e.p)!.length === 1 && byCandidate.get(e.c)!.length === 1)
+  const viable = new Set(
+    edges.filter(
+      (e) => e.similar || (byPending.get(e.p)!.length === 1 && byCandidate.get(e.c)!.length === 1)
+    )
   )
 
   const matches = new Map<number, string>()
@@ -116,10 +124,8 @@ export function matchPendingRows(
   // a rival still in play with the same score makes the pair a coin flip
   const tied = (list: Edge[], e: Edge): boolean =>
     list.some(
-      (o) =>
-        o !== e && o.score === e.score && viable.includes(o) && !matches.has(o.p) && !taken.has(o.c)
+      (o) => o !== e && o.score === e.score && viable.has(o) && !matches.has(o.p) && !taken.has(o.c)
     )
-
   for (const e of [...viable].sort((a, b) => b.score - a.score)) {
     if (matches.has(e.p) || taken.has(e.c)) continue
     if (tied(byPending.get(e.p)!, e) || tied(byCandidate.get(e.c)!, e)) continue

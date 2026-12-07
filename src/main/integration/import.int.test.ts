@@ -513,6 +513,11 @@ describe('sync adopts imported rows', () => {
       expect.stringMatching(/^import:/),
       'bank-pending'
     ])
+
+    // once it posts, the import takes the charge and the pending twin goes
+    bankTxns(sfinTxn('bank-posted', '-43.00', noon(2024, 6, 11), { description: 'Pending twin' }))
+    expect((await api.connection.sync()).matchedImports).toBe(1)
+    expect(idsOf(bankId, 'amount = -43000')).toEqual(['bank-posted'])
   })
 
   it('does not claim a manual row', async () => {

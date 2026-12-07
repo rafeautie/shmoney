@@ -350,13 +350,46 @@ describe('sync', () => {
         { id: 'posted-2', pending: 0 }
       ])
       expect(idOf('posted-1')).toBe(dinner)
-      expect(idOf('posted-2')).toBe(books)
-      expect(
-        query(`SELECT deleted_at FROM transactions WHERE id = ${books}`)[0].deleted_at
-      ).not.toBeNull()
-      // same row, so the logged delete still undoes onto the settled charge
+      // a deleted hold is thrown away, not passed on to the real charge
+      expect(idOf('posted-2')).not.toBe(books)
+      expect(query(`SELECT id FROM transactions WHERE id = ${books}`)).toEqual([])
+      // same row, so the logged category still undoes on the settled charge
+      await api.actionLog.undo() // the delete, whose row is gone: a no-op
       await api.actionLog.undo()
-      expect(txnsOf('a1')).toMatchObject([{}, {}, { id: 'posted-2', deleted_at: null }])
+      expect(categoryOf(dinner)).toBeNull()
+    })
+
+    it('wait for their charge while categorized, a sync before it posts', async () => {
+      const bridge = await connect({
+        accounts: [
+          sfinAccount('a1', {}, [
+            sfinTxn('p1', '-40.00', 0, {
+              pending: true,
+              transacted_at: noon(2026, 10, 1),
+              description: 'THE DINER'
+            })
+          ])
+        ]
+      })
+      await api.connection.sync()
+      const dinner = idOf('p1')
+      const food = category('Dining waits')
+      await api.transactions.setCategories({
+        changes: [{ transactionId: dinner, categoryId: food }]
+      })
+
+      bridge.payload.accounts = [sfinAccount('a1', {}, [])]
+      await guardedSync()
+      expect(txnsOf('a1')).toMatchObject([{ id: 'p1', pending: 1, category_id: food }])
+
+      bridge.payload.accounts = [
+        sfinAccount('a1', {}, [
+          sfinTxn('posted-1', '-46.00', noon(2026, 10, 3), { description: 'THE DINER' })
+        ])
+      ]
+      await guardedSync()
+      expect(idOf('posted-1')).toBe(dinner)
+      expect(categoryOf(dinner)).toBe(food)
     })
 
     it('are dropped when the bank stops reporting them and nothing matches', async () => {

@@ -38,7 +38,7 @@ import {
   type SfinAccountSet
 } from '../simplefin'
 import { IMPORT_ID_PREFIX, matchImportedRows } from '../import/dedupe'
-import { matchPendingRows } from '../pending-match'
+import { matchPendingRows, PENDING_SETTLE_WINDOW_SECONDS } from '../pending-match'
 import { balanceDeltaWhere, withDerivedBalance } from '../accounts/balance'
 import { transactionDate } from '../db/expressions'
 import {
@@ -323,8 +323,8 @@ function claimImportedRows(
 
   return matchImportedRows(
     incoming
-      // pending rows are dropped and re-added by id on every sync, which would
-      // take the claimed row's category with them; let the charge post first
+      // a pending charge's amount and date can still change; let it post first,
+      // and settlePendingRows retires the pending twin
       .filter((t) => !(t.pending ?? false) && !stored.has(t.id))
       .map((t) => ({ simplefinId: t.id, posted: t.posted, amount: parseAmount(t.amount) })),
     candidates
@@ -338,13 +338,18 @@ function claimImportedRows(
  * transaction we have never stored: the caller rewrites the pending row with
  * that transaction's bank fields, so it keeps its id and with it the category,
  * soft delete, transfer pair and action-log history, and no user-owned column
- * is written. Unpaired ones were dropped by the bank and are deleted.
+ * is written. A soft-deleted one never adopts: the user threw away a hold,
+ * not the charge that replaced it. Unpaired ones were dropped by the bank and
+ * are deleted, except a categorized one still inside the settle window: banks
+ * often drop the pending entry a sync before the posted one shows up, so it
+ * waits for a later sync rather than losing its category.
  * Returns incoming simplefinId -> adopted pending row id.
  */
 function settlePendingRows(
   tx: Tx,
   accountId: number,
-  incoming: SfinAccountSet['accounts'][number]['transactions']
+  incoming: SfinAccountSet['accounts'][number]['transactions'],
+  now: number
 ): Map<string, number> {
   const reported = new Set(incoming.map((t) => t.id))
   const vanished = tx
@@ -353,7 +358,9 @@ function settlePendingRows(
       simplefinId: transactions.simplefinId,
       amount: transactions.amount,
       description: transactions.description,
-      date: transactionDate
+      date: transactionDate,
+      categoryId: transactions.categoryId,
+      deletedAt: transactions.deletedAt
     })
     .from(transactions)
     .where(and(eq(transactions.accountId, accountId), eq(transactions.pending, true)))
@@ -370,7 +377,7 @@ function settlePendingRows(
       .map((r) => r.simplefinId)
   )
   const matches = matchPendingRows(
-    vanished,
+    vanished.filter((r) => r.deletedAt === null),
     incoming
       .filter((t) => !stored.has(t.id))
       .map((t) => ({
@@ -381,7 +388,12 @@ function settlePendingRows(
       }))
   )
 
-  const dropped = vanished.filter((r) => !matches.has(r.id)).map((r) => r.id)
+  const waiting = (r: (typeof vanished)[number]): boolean =>
+    r.deletedAt === null &&
+    r.categoryId !== null &&
+    r.date > 0 &&
+    now - r.date <= PENDING_SETTLE_WINDOW_SECONDS
+  const dropped = vanished.filter((r) => !matches.has(r.id) && !waiting(r)).map((r) => r.id)
   for (const part of chunked(dropped)) {
     tx.delete(transactions).where(inArray(transactions.id, part)).run()
   }
@@ -507,21 +519,23 @@ export async function syncConnection(): Promise<SyncResult> {
           .returning()
           .all()
 
-        // a pending row the bank stopped reporting either became one of this
-        // payload's new transactions (adopted in place, keeping the user's work)
-        // or was dropped by the bank
-        const adoptions = settlePendingRows(tx, accountRow.id, account.transactions)
-
         // Adopt rows the user imported by hand before the bank reported them.
         // Imported ids are namespaced, so the upsert below can't recognise those
-        // rows and would leave a second copy of every one. Runs after the pending
-        // sweep so its deletes can't strand a claim on a row that no longer exists.
-        const claims = claimImportedRows(
+        // rows and would leave a second copy of every one.
+        const claims = claimImportedRows(tx, accountRow.id, account.transactions)
+        matchedImports += claims.size
+
+        // a pending row the bank stopped reporting either became one of this
+        // payload's new transactions (adopted in place, keeping the user's work)
+        // or was dropped by the bank. Runs after the import claims so a charge
+        // that settles onto an imported row doesn't also settle onto its pending
+        // twin and leave two copies; that twin is dropped instead.
+        const adoptions = settlePendingRows(
           tx,
           accountRow.id,
-          account.transactions.filter((t) => !adoptions.has(t.id))
+          account.transactions.filter((t) => !claims.has(t.id)),
+          now
         )
-        matchedImports += claims.size
 
         for (const txn of account.transactions) {
           // txnValues must never include categoryId or deletedAt: the upsert below

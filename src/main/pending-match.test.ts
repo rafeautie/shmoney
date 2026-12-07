@@ -1,16 +1,26 @@
 import { describe, expect, it } from 'vitest'
-import { descriptionSimilarity, matchPendingRows } from './pending-match'
+import {
+  descriptionSimilarity,
+  matchPendingRows,
+  type IncomingCandidate,
+  type StoredPending
+} from './pending-match'
 
 const DAY = 86_400
 const T0 = 1_790_000_000
 
-const p = (id: number, amount: number, description: string, date = T0) => ({
+const p = (id: number, amount: number, description: string, date = T0): StoredPending => ({
   id,
   amount,
   description,
   date
 })
-const c = (simplefinId: string, amount: number, description: string, date = T0 + 2 * DAY) => ({
+const c = (
+  simplefinId: string,
+  amount: number,
+  description: string,
+  date = T0 + 2 * DAY
+): IncomingCandidate => ({
   simplefinId,
   amount,
   description,
@@ -77,7 +87,15 @@ describe('matchPendingRows', () => {
       [p(1, -5_000, 'COFFEE', T0), p(2, -5_000, 'COFFEE', T0 + DAY)],
       [c('x', -5_000, 'COFFEE', T0 + DAY), c('y', -5_000, 'COFFEE', T0 + 2 * DAY)]
     )
-    expect(new Set(m.values())).toEqual(new Set(['x', 'y']))
+    // the later charge is the nearer pairing for the later hold, which goes first
+    expect([...m].sort()).toEqual([
+      [1, 'y'],
+      [2, 'x']
+    ])
+  })
+
+  it('never pairs a zero amount', () => {
+    expect(matchPendingRows([p(1, 0, 'VERIFY')], [c('x', 0, 'VERIFY')]).size).toBe(0)
   })
 
   it('prefers the closer amount and date', () => {
