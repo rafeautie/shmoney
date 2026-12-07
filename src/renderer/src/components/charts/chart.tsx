@@ -213,25 +213,23 @@ function TooltipRow({
     </span>
   )
   return (
-    <>
-      {color && (
-        <div className="mt-px size-2 shrink-0 rounded-full" style={{ background: color }} />
-      )}
-      <div className="flex flex-1 items-start justify-between gap-4 leading-none">
-        <span className="text-muted-foreground">{label}</span>
-        <span className="flex flex-col items-end gap-1">
-          <ValueText
-            value={value}
-            currency={currency}
-            formatValue={formatValue}
-            sensitive={sensitive}
-            className="font-mono font-medium"
-          />
-          {projected != null && note('projected', projected)}
-          {previous?.value != null && note(previous.label, previous.value)}
-        </span>
-      </div>
-    </>
+    <div className="flex flex-1 items-start justify-between gap-4 leading-none">
+      <span className="flex items-center gap-2 text-muted-foreground">
+        {color && <span className="size-2 shrink-0 rounded-full" style={{ background: color }} />}
+        {label}
+      </span>
+      <span className="flex flex-col items-end gap-1">
+        <ValueText
+          value={value}
+          currency={currency}
+          formatValue={formatValue}
+          sensitive={sensitive}
+          className="font-mono font-medium"
+        />
+        {projected != null && note('projected', projected)}
+        {previous?.value != null && note(previous.label, previous.value)}
+      </span>
+    </div>
   )
 }
 
