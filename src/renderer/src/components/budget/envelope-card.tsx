@@ -4,6 +4,7 @@ import { EnvelopeActionsMenu, EnvelopeFill } from '@/components/budget/envelope-
 import { Amount } from '@/components/amount'
 import { EnvelopeMeter, EnvelopeName } from '@/components/budget/envelope-progress'
 import { Card, CardContent } from '@/components/ui/card'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 
 /** One envelope: title, the bar, then spent of the fill and what's available. Its
@@ -42,27 +43,39 @@ export function EnvelopeCard({
         <EnvelopeMeter spent={envelope.spent} fill={envelope.fill} pace={pace} />
 
         <p className="text-xs text-muted-foreground">
-          <span
-            className={cn(
-              'font-medium tabular-nums',
-              envelope.spent > envelope.fill ? 'text-destructive' : 'text-foreground'
-            )}
-          >
-            <Amount value={envelope.spent} currency={currency} colored={false} tween />
-          </span>{' '}
-          spent of <EnvelopeFill envelope={envelope} currency={currency} />
+          <Tooltip>
+            <TooltipTrigger render={<span className="cursor-default" />}>
+              <span
+                className={cn(
+                  'font-medium tabular-nums',
+                  envelope.spent > envelope.fill ? 'text-destructive' : 'text-foreground'
+                )}
+              >
+                <Amount value={envelope.spent} currency={currency} colored={false} tween />
+              </span>{' '}
+              spent of <EnvelopeFill envelope={envelope} currency={currency} />
+            </TooltipTrigger>
+            <TooltipContent>This month&apos;s spending against the monthly fill</TooltipContent>
+          </Tooltip>
           <span aria-hidden className="mx-1.5">
             ·
           </span>
-          <span
-            className={cn(
-              'font-medium tabular-nums',
-              envelope.balance < 0 ? 'text-destructive' : 'text-foreground'
-            )}
-          >
-            <Amount value={envelope.balance} currency={currency} colored={false} tween />
-          </span>{' '}
-          available
+          <Tooltip>
+            <TooltipTrigger render={<span className="cursor-default" />}>
+              <span
+                className={cn(
+                  'font-medium tabular-nums',
+                  envelope.balance < 0 ? 'text-destructive' : 'text-foreground'
+                )}
+              >
+                <Amount value={envelope.balance} currency={currency} colored={false} tween />
+              </span>{' '}
+              available
+            </TooltipTrigger>
+            <TooltipContent>
+              Includes what rolled over from previous months, not just this month&apos;s fill
+            </TooltipContent>
+          </Tooltip>
         </p>
       </CardContent>
     </Card>
