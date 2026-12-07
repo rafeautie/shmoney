@@ -73,11 +73,53 @@ export function EnvelopeCard({
               available
             </TooltipTrigger>
             <TooltipContent>
-              Includes what rolled over from previous months, not just this month&apos;s fill
+              <AvailableBreakdown envelope={envelope} currency={currency} />
             </TooltipContent>
           </Tooltip>
         </p>
       </CardContent>
     </Card>
+  )
+}
+
+/** Available is a running total, so last month's balance falls out of this month's figures. */
+function AvailableBreakdown({
+  envelope,
+  currency
+}: {
+  envelope: EnvelopeSummary
+  currency: string
+}) {
+  const { fill, spent, balance } = envelope
+  const rows: [string, string, number][] = [
+    ['', 'Rolled over', balance - fill + spent],
+    ['+', 'Monthly fill', fill],
+    ['−', 'Spent this month', spent]
+  ]
+  return (
+    <div className="space-y-1.5">
+      <p>Includes what rolled over from previous months, not just this month&apos;s fill.</p>
+      <dl className="grid grid-cols-[auto_1fr_auto] gap-x-2 tabular-nums">
+        {rows.map(([op, label, value]) => (
+          <div key={label} className="contents">
+            <span aria-hidden className="opacity-60">
+              {op}
+            </span>
+            <dt>{label}</dt>
+            <dd className="text-right">
+              <Amount value={value} currency={currency} colored={false} />
+            </dd>
+          </div>
+        ))}
+        <div className="col-span-3 my-0.5 border-t border-background/25" />
+        <span aria-hidden className="opacity-60">
+          =
+        </span>
+        <dt className="font-medium">Available</dt>
+        <dd className="text-right font-medium">
+          <Amount value={balance} currency={currency} colored={false} />
+        </dd>
+      </dl>
+    </div>
   )
 }
