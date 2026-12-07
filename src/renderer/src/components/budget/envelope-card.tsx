@@ -4,8 +4,9 @@ import { EnvelopeActionsMenu, EnvelopeFill } from '@/components/budget/envelope-
 import { Amount } from '@/components/amount'
 import { BalanceBadge, EnvelopeMeter, EnvelopeName } from '@/components/budget/envelope-progress'
 import { Card, CardContent } from '@/components/ui/card'
+import { cn } from '@/lib/utils'
 
-/** One envelope: title and balance, the bar, then the fill and spent line. Its
+/** One envelope: title and balance, the bar, then spent of the fill. Its
  * actions menu opens the Edit dialog. */
 export function EnvelopeCard({
   envelope,
@@ -41,49 +42,18 @@ export function EnvelopeCard({
 
         <EnvelopeMeter spent={envelope.spent} fill={envelope.fill} pace={pace} />
 
-        <div className="flex items-baseline justify-between gap-3 text-xs text-muted-foreground">
-          <p className="min-w-0">
-            <SpendStatus envelope={envelope} currency={currency} />{' '}
-            <EnvelopeFill envelope={envelope} currency={currency} />
-          </p>
-          {/* a zero fill's status line already leads with the spent amount */}
-          {envelope.fill > 0 && (
-            <p className="flex shrink-0 items-baseline gap-1.5">
-              Spent
-              <span className="font-medium text-foreground tabular-nums">
-                <Amount value={envelope.spent} currency={currency} colored={false} tween />
-              </span>
-            </p>
-          )}
-        </div>
+        <p className="text-xs text-muted-foreground">
+          <span
+            className={cn(
+              'font-medium tabular-nums',
+              envelope.spent > envelope.fill ? 'text-destructive' : 'text-foreground'
+            )}
+          >
+            <Amount value={envelope.spent} currency={currency} colored={false} tween />
+          </span>{' '}
+          spent of <EnvelopeFill envelope={envelope} currency={currency} />
+        </p>
       </CardContent>
     </Card>
-  )
-}
-
-function SpendStatus({ envelope, currency }: { envelope: EnvelopeSummary; currency: string }) {
-  const { spent, fill } = envelope
-  if (fill === 0)
-    return (
-      <span>
-        <Amount value={spent} currency={currency} colored={false} /> spent of
-      </span>
-    )
-  if (spent > fill)
-    return (
-      <span>
-        <span className="font-medium text-destructive">
-          <Amount value={spent - fill} currency={currency} colored={false} tween /> over
-        </span>{' '}
-        a fill of
-      </span>
-    )
-  return (
-    <span>
-      <span className="font-medium text-foreground">
-        <Amount value={fill - spent} currency={currency} colored={false} tween />
-      </span>{' '}
-      left of
-    </span>
   )
 }
