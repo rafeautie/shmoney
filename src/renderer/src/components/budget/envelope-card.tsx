@@ -111,7 +111,7 @@ function AvailableBreakdown({
             </dd>
           </div>
         ))}
-        <div className="col-span-3 my-0.5 border-t border-background/25" />
+        <div className="col-span-3 my-0.5 border-t border-current/20" />
         <span aria-hidden className="opacity-60">
           =
         </span>
