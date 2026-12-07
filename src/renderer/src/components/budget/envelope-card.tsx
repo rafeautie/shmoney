@@ -2,11 +2,11 @@ import type { EnvelopeSummary } from '@shared/budgets'
 import type { OnBudgetDrill } from '@/components/reports/use-drill'
 import { EnvelopeActionsMenu, EnvelopeFill } from '@/components/budget/envelope-fields'
 import { Amount } from '@/components/amount'
-import { BalanceBadge, EnvelopeMeter, EnvelopeName } from '@/components/budget/envelope-progress'
+import { EnvelopeMeter, EnvelopeName } from '@/components/budget/envelope-progress'
 import { Card, CardContent } from '@/components/ui/card'
 import { cn } from '@/lib/utils'
 
-/** One envelope: title and balance, the bar, then spent of the fill. Its
+/** One envelope: title, the bar, then spent of the fill and what's available. Its
  * actions menu opens the Edit dialog. */
 export function EnvelopeCard({
   envelope,
@@ -33,7 +33,6 @@ export function EnvelopeCard({
               onDrill={onDrill && (() => onDrill([envelope.categoryId]))}
               className="text-base font-semibold tracking-tight"
             />
-            <BalanceBadge balance={envelope.balance} currency={currency} />
           </div>
           <div className="flex shrink-0 items-center gap-1">
             <EnvelopeActionsMenu envelope={envelope} month={month} budgetedIds={budgetedIds} />
@@ -52,6 +51,18 @@ export function EnvelopeCard({
             <Amount value={envelope.spent} currency={currency} colored={false} tween />
           </span>{' '}
           spent of <EnvelopeFill envelope={envelope} currency={currency} />
+          <span aria-hidden className="mx-1.5">
+            ·
+          </span>
+          <span
+            className={cn(
+              'font-medium tabular-nums',
+              envelope.balance < 0 ? 'text-destructive' : 'text-foreground'
+            )}
+          >
+            <Amount value={envelope.balance} currency={currency} colored={false} tween />
+          </span>{' '}
+          available
         </p>
       </CardContent>
     </Card>
