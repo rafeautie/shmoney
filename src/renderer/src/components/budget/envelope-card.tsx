@@ -5,7 +5,7 @@ import { Amount } from '@/components/amount'
 import { BalanceBadge, EnvelopeMeter, EnvelopeName } from '@/components/budget/envelope-progress'
 import { Card, CardContent } from '@/components/ui/card'
 
-/** One envelope: title and balance, the bar, then one line with the fill. Its
+/** One envelope: title and balance, the bar, then the fill and spent line. Its
  * actions menu opens the Edit dialog. */
 export function EnvelopeCard({
   envelope,
@@ -41,10 +41,21 @@ export function EnvelopeCard({
 
         <EnvelopeMeter spent={envelope.spent} fill={envelope.fill} pace={pace} />
 
-        <p className="text-xs text-muted-foreground">
-          <SpendStatus envelope={envelope} currency={currency} />{' '}
-          <EnvelopeFill envelope={envelope} currency={currency} />
-        </p>
+        <div className="flex items-baseline justify-between gap-3 text-xs text-muted-foreground">
+          <p className="min-w-0">
+            <SpendStatus envelope={envelope} currency={currency} />{' '}
+            <EnvelopeFill envelope={envelope} currency={currency} />
+          </p>
+          {/* a zero fill's status line already leads with the spent amount */}
+          {envelope.fill > 0 && (
+            <p className="flex shrink-0 items-baseline gap-1.5">
+              Spent
+              <span className="font-medium text-foreground tabular-nums">
+                <Amount value={envelope.spent} currency={currency} colored={false} tween />
+              </span>
+            </p>
+          )}
+        </div>
       </CardContent>
     </Card>
   )
