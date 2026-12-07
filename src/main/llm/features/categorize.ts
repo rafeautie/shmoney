@@ -78,7 +78,7 @@ export function cancelCategorize(): void {
  * applied as one undoable action-log entry (source 'llm'). The scope is an
  * explicit selection (`transactionIds`), a single `accountId`, or — when both are
  * omitted — every transaction. Whatever the scope, rows that are already
- * categorized, transfers, or pending are excluded, the same rule manual bulk
+ * categorized or transfers are excluded, the same rule manual bulk
  * category-set follows. Only one run happens at a time: the worker shares one
  * chat session, so an overlapping run would corrupt it.
  */
@@ -137,8 +137,7 @@ export async function categorizeTransactions(
         scopeFilter,
         // uncategorized-only also excludes transfers: they're a category now
         isNull(transactions.categoryId),
-        isNull(transactions.deletedAt),
-        eq(transactions.pending, false)
+        isNull(transactions.deletedAt)
       )
     )
     .all()

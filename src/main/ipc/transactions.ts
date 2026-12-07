@@ -21,17 +21,13 @@ import {
   type TransactionStats
 } from '@shared/ipc'
 
-// pending rows are excluded from every bulk action: sync drops and re-inserts
-// them (their SimpleFIN ids change when they post), so any change would be lost
-const notPending = eq(transactions.pending, false)
-
 const plural = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`
 
 const log = createLogger('transactions')
 
 /**
  * Apply per-row category changes as one undoable action-log entry, skipping
- * pending/deleted/missing rows and no-ops; returns the number of rows actually changed.
+ * deleted/missing rows and no-ops; returns the number of rows actually changed.
  * Shared so LLM auto-categorize records through the same path as manual edits.
  */
 export function setCategories(input: TransactionsSetCategoriesInput): number {
@@ -60,18 +56,18 @@ export function applyCategories(
   }
   const { logged, actionId } = runner.transaction((tx) => {
     const ids = changes.map((c) => c.transactionId)
-    // current categories for the live, non-pending targets, so undo can restore each
+    // current categories for the live targets, so undo can restore each
     const before = new Map(
       tx
         .select({ id: transactions.id, categoryId: transactions.categoryId })
         .from(transactions)
-        .where(and(inArray(transactions.id, ids), notPending, isNull(transactions.deletedAt)))
+        .where(and(inArray(transactions.id, ids), isNull(transactions.deletedAt)))
         .all()
         .map((r) => [r.id, r.categoryId])
     )
     const logged: TransactionActionChange[] = []
     for (const { transactionId, categoryId } of changes) {
-      if (!before.has(transactionId)) continue // missing, deleted or pending: skip
+      if (!before.has(transactionId)) continue // missing or deleted: skip
       const prev = before.get(transactionId)!
       if (prev === categoryId) continue // no-op
       tx.update(transactions).set({ categoryId }).where(eq(transactions.id, transactionId)).run()
@@ -131,9 +127,7 @@ export function registerTransactionsIpc(): void {
       const rows = tx
         .update(transactions)
         .set({ deletedAt: now })
-        .where(
-          and(inArray(transactions.id, transactionIds), notPending, isNull(transactions.deletedAt))
-        )
+        .where(and(inArray(transactions.id, transactionIds), isNull(transactions.deletedAt)))
         .returning({ id: transactions.id })
         .all()
       // the entry's id lets the renderer's Undo toast replay exactly this delete
@@ -213,7 +207,6 @@ export function registerTransactionsIpc(): void {
         amount: transactions.amount,
         description: transactions.description,
         posted: transactions.posted,
-        pending: transactions.pending,
         categoryId: transactions.categoryId,
         deletedAt: transactions.deletedAt,
         simplefinId: transactions.simplefinId,
@@ -224,7 +217,6 @@ export function registerTransactionsIpc(): void {
       .where(eq(transactions.id, id))
       .get()
     if (!row || row.deletedAt !== null) throw new Error('Transaction not found')
-    if (row.pending) throw new Error("Pending transactions can't be edited")
     // the UI disables these fields on sync-owned rows; this is the backstop so a
     // stale or hand-crafted call can't write values the next sync would clobber
     if (

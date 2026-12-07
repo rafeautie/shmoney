@@ -500,7 +500,12 @@ describe('sync adopts imported rows', () => {
 
   it('does not claim an imported row for a pending bank transaction', async () => {
     await applyCsv(csvOf('06/11/2024,Pending twin,-43.00'), { accountId: bankId })
-    bankTxns(sfinTxn('bank-pending', '-43.00', noon(2024, 6, 11), { pending: true }))
+    bankTxns(
+      sfinTxn('bank-pending', '-43.00', noon(2024, 6, 11), {
+        pending: true,
+        description: 'Pending twin'
+      })
+    )
     const sync = await api.connection.sync()
 
     expect(sync.matchedImports).toBe(0)

@@ -170,11 +170,10 @@ export interface RuleApplyScope {
   accountId?: number
 }
 
-// rows a run may touch: within scope, not pending (sync drops and re-inserts
-// them, so any change would be lost) and not soft-deleted. An id scope comes
+// rows a run may touch: within scope and not soft-deleted. An id scope comes
 // back as one filter per slice of ids; the union of their matches is the scope.
 function baseFilters(scope?: RuleApplyScope): SQL[] {
-  const live = and(eq(transactions.pending, false), isNull(transactions.deletedAt))!
+  const live = isNull(transactions.deletedAt)
   const ids = scope?.transactionIds
   if (ids) {
     if (ids.length === 0) return [and(inArray(transactions.id, ids), live)!]

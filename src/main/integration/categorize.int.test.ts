@@ -117,8 +117,7 @@ describe('scope', () => {
     expect(asked).toEqual([])
   })
 
-  it('never offers pending, deleted or already categorized rows', async () => {
-    txn(checking, { description: 'PENDING ROW', pending: true })
+  it('never offers deleted or already categorized rows', async () => {
     txn(checking, { description: 'DELETED ROW', deletedAt: 1_700_000_000 })
     txn(checking, { description: 'FILED ROW', categoryId: dining })
     const eligible = txn(checking, { description: 'ELIGIBLE ROW' })
@@ -132,16 +131,23 @@ describe('scope', () => {
   })
 
   it('leaves an explicitly selected ineligible row alone', async () => {
-    const pending = txn(checking, { description: 'PENDING PICK', pending: true })
+    const gone = txn(checking, { description: 'DELETED PICK', deletedAt: 1_700_000_000 })
     const filed = txn(checking, { description: 'FILED PICK', categoryId: dining })
     const asked = script({})
 
-    const result = await api.llm.categorize({ transactionIds: [pending, filed] })
+    const result = await api.llm.categorize({ transactionIds: [gone, filed] })
 
     expect(result).toEqual({ categorized: 0, cancelled: false })
     expect(asked).toEqual([])
     expect(categoryOf(filed)).toBe(dining)
-    expect(categoryOf(pending)).toBeNull()
+    expect(categoryOf(gone)).toBeNull()
+  })
+
+  it('categorizes pending rows like any other', async () => {
+    const pending = txn(checking, { description: 'PENDING ROW', pending: true })
+    script({ 'PENDING ROW': answer(groceries) })
+    await api.llm.categorize({ transactionIds: [pending] })
+    expect(categoryOf(pending)).toBe(groceries)
   })
 })
 

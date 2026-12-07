@@ -38,6 +38,7 @@ import {
   type SfinAccountSet
 } from '../simplefin'
 import { IMPORT_ID_PREFIX, matchImportedRows } from '../import/dedupe'
+import { matchPendingRows } from '../pending-match'
 import { balanceDeltaWhere, withDerivedBalance } from '../accounts/balance'
 import { transactionDate } from '../db/expressions'
 import {
@@ -330,6 +331,63 @@ function claimImportedRows(
   )
 }
 
+/**
+ * Reconciles this account's stored pending rows with the incoming payload.
+ * A row whose id is still reported upserts in place as usual. One the bank
+ * stopped reporting is paired by content (matchPendingRows) with an incoming
+ * transaction we have never stored: the caller rewrites the pending row with
+ * that transaction's bank fields, so it keeps its id and with it the category,
+ * soft delete, transfer pair and action-log history, and no user-owned column
+ * is written. Unpaired ones were dropped by the bank and are deleted.
+ * Returns incoming simplefinId -> adopted pending row id.
+ */
+function settlePendingRows(
+  tx: Tx,
+  accountId: number,
+  incoming: SfinAccountSet['accounts'][number]['transactions']
+): Map<string, number> {
+  const reported = new Set(incoming.map((t) => t.id))
+  const vanished = tx
+    .select({
+      id: transactions.id,
+      simplefinId: transactions.simplefinId,
+      amount: transactions.amount,
+      description: transactions.description,
+      date: transactionDate
+    })
+    .from(transactions)
+    .where(and(eq(transactions.accountId, accountId), eq(transactions.pending, true)))
+    .all()
+    .filter((r) => !reported.has(r.simplefinId))
+  if (vanished.length === 0) return new Map()
+
+  const stored = new Set(
+    tx
+      .select({ simplefinId: transactions.simplefinId })
+      .from(transactions)
+      .where(eq(transactions.accountId, accountId))
+      .all()
+      .map((r) => r.simplefinId)
+  )
+  const matches = matchPendingRows(
+    vanished,
+    incoming
+      .filter((t) => !stored.has(t.id))
+      .map((t) => ({
+        simplefinId: t.id,
+        amount: parseAmount(t.amount),
+        description: t.description,
+        date: t.posted || t.transacted_at || 0
+      }))
+  )
+
+  const dropped = vanished.filter((r) => !matches.has(r.id)).map((r) => r.id)
+  for (const part of chunked(dropped)) {
+    tx.delete(transactions).where(inArray(transactions.id, part)).run()
+  }
+  return new Map([...matches].map(([rowId, simplefinId]) => [simplefinId, rowId]))
+}
+
 // A disconnect detaches synced accounts (connectionId -> null) rather than
 // deleting them. When the bank reports one of them again, hand it back to the
 // connection so the upsert below lands on it instead of creating a duplicate;
@@ -449,16 +507,20 @@ export async function syncConnection(): Promise<SyncResult> {
           .returning()
           .all()
 
-        // pending transaction ids aren't stable once they post; drop and re-add
-        tx.delete(transactions)
-          .where(and(eq(transactions.accountId, accountRow.id), eq(transactions.pending, true)))
-          .run()
+        // a pending row the bank stopped reporting either became one of this
+        // payload's new transactions (adopted in place, keeping the user's work)
+        // or was dropped by the bank
+        const adoptions = settlePendingRows(tx, accountRow.id, account.transactions)
 
         // Adopt rows the user imported by hand before the bank reported them.
         // Imported ids are namespaced, so the upsert below can't recognise those
         // rows and would leave a second copy of every one. Runs after the pending
         // sweep so its deletes can't strand a claim on a row that no longer exists.
-        const claims = claimImportedRows(tx, accountRow.id, account.transactions)
+        const claims = claimImportedRows(
+          tx,
+          accountRow.id,
+          account.transactions.filter((t) => !adoptions.has(t.id))
+        )
         matchedImports += claims.size
 
         for (const txn of account.transactions) {
@@ -478,7 +540,7 @@ export async function syncConnection(): Promise<SyncResult> {
           // category, the edits and the action-log history already pointing at it,
           // and takes the bank's id so every later sync updates it through the
           // ordinary upsert. txnValues writes no user-owned column, as above.
-          const claimed = claims.get(txn.id)
+          const claimed = claims.get(txn.id) ?? adoptions.get(txn.id)
           if (claimed !== undefined) {
             tx.update(transactions).set(txnValues).where(eq(transactions.id, claimed)).run()
             continue

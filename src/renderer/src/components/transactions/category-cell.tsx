@@ -14,17 +14,6 @@ export const CategoryCell = memo(function CategoryCell({
   const [open, setOpen] = useState(false)
   const [pending, setPending] = useState(false)
 
-  if (transaction.pending) {
-    return (
-      <span
-        className="text-muted-foreground"
-        title="Pending transactions can be categorized once they post"
-      >
-        —
-      </span>
-    )
-  }
-
   return (
     <CellPopover
       open={open}
