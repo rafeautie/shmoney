@@ -45,7 +45,7 @@ function apply(display: ProposalDisplay, merchants: string[] | undefined, tx: Tx
     case 'recategorize': {
       const rows = selectedRows(p, merchants)
       if (rows.length === 0) throw new Error('No merchants were selected')
-      // rows deleted, pending or recategorized since the preview are skipped, so
+      // rows deleted or recategorized since the preview are skipped, so
       // an approval can't overwrite an edit the user made after seeing it
       const current = new Map<number, number | null>(
         tx
@@ -57,7 +57,6 @@ function apply(display: ProposalDisplay, merchants: string[] | undefined, tx: Tx
                 transactions.id,
                 rows.map((r) => r.id)
               ),
-              eq(transactions.pending, false),
               isNull(transactions.deletedAt)
             )
           )

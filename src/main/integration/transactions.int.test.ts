@@ -339,7 +339,7 @@ describe('setCategories', () => {
     expect(actionCount()).toBe(entries)
   })
 
-  it('skips missing, deleted, pending and no-op rows and returns the changed count', async () => {
+  it('skips missing, deleted and no-op rows, edits pending ones, and returns the changed count', async () => {
     const live = txn(checking)
     const alreadyFood = txn(checking, { categoryId: food })
     const gone = txn(checking, { deletedAt: noon(2026, 9, 2) })
@@ -351,10 +351,10 @@ describe('setCategories', () => {
       { transactionId: pending, categoryId: food },
       { transactionId: 999_999, categoryId: food }
     ])
-    expect(changed).toBe(1)
+    expect(changed).toBe(2)
     expect(row(live).category_id).toBe(food)
     expect(row(gone).category_id).toBeNull()
-    expect(row(pending).category_id).toBeNull()
+    expect(row(pending).category_id).toBe(food)
   })
 
   it('writes no entry when nothing changes', async () => {
@@ -413,11 +413,10 @@ describe('transactions update', () => {
     )
   })
 
-  it('refuses pending rows, even for the category', async () => {
+  it('edits pending rows like any other', async () => {
     const pending = manual({ pending: true })
-    await expect(api.transactions.update({ id: pending, categoryId: food })).rejects.toThrow(
-      "Pending transactions can't be edited"
-    )
+    expect(await api.transactions.update({ id: pending, categoryId: food })).toBe(1)
+    expect(row(pending).category_id).toBe(food)
   })
 
   it('refuses amount, description and date on a sync-owned row but allows the category', async () => {
@@ -575,7 +574,7 @@ describe('transactions create', () => {
 })
 
 describe('bulk delete', () => {
-  it('deletes only live, non-pending rows and returns their ids', async () => {
+  it('deletes only live rows, pending included, and returns their ids', async () => {
     const acct = account({ name: 'Bulk' })
     const a = txn(acct)
     const b = txn(acct)
@@ -586,8 +585,7 @@ describe('bulk delete', () => {
     const { deletedIds } = await api.transactions.bulkDelete({
       transactionIds: [a, b, pending, gone, 999_999]
     })
-    expect(deletedIds.sort()).toEqual([a, b].sort())
-    expect(row(pending).deleted_at).toBeNull()
+    expect(deletedIds.sort()).toEqual([a, b, pending].sort())
     // the already-deleted row keeps its original timestamp
     expect(row(gone).deleted_at).toBe(noon(2026, 9, 2))
     expect(row(kept).deleted_at).toBeNull()
@@ -602,9 +600,9 @@ describe('bulk delete', () => {
 
   it('writes no entry when every row is skipped', async () => {
     const acct = account({ name: 'Bulk nothing' })
-    const pending = txn(acct, { pending: true })
+    const gone = txn(acct, { deletedAt: noon(2026, 9, 2) })
     const entries = actionCount()
-    expect(await api.transactions.bulkDelete({ transactionIds: [pending, 999_999] })).toEqual({
+    expect(await api.transactions.bulkDelete({ transactionIds: [gone, 999_999] })).toEqual({
       deletedIds: [],
       actionId: null
     })

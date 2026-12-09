@@ -110,7 +110,7 @@ export const DateCell = memo(function DateCell({ transaction }: { transaction: T
  * The row's actions menu: Edit, and Delete with an Undo toast (no confirmation,
  * like every undoable delete). Like CellPopover, it is a plain button
  * until first opened, so long tables don't carry a closed menu and dialog per
- * row. Pending rows have none: sync replaces them, so an edit would be lost.
+ * row.
  */
 export const TransactionActionsCell = memo(function TransactionActionsCell({
   transaction
@@ -131,7 +131,6 @@ export const TransactionActionsCell = memo(function TransactionActionsCell({
   } satisfies ComponentProps<typeof Button>
   const icon = <HugeiconsIcon icon={MoreHorizontalIcon} className="size-4" />
 
-  if (transaction.pending) return null
   if (!mounted) {
     return (
       <div className="flex justify-end">

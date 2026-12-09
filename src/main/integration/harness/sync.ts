@@ -68,7 +68,7 @@ export function beginSyncGuard(): (opts?: { failed?: boolean }) => void {
     for (const [id, was] of before) {
       const now = after.get(id)
       if (!now) {
-        // the only rows a sync may remove are pending ones, re-added by id
+        // the only rows a sync may remove are pending ones the bank dropped
         expect(was.pending, `sync hard-deleted settled transaction ${id}`).toBe(1)
         continue
       }
