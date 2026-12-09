@@ -76,10 +76,36 @@ describe('matchPendingRows', () => {
 
   it('leaves a tie unmatched instead of guessing', () => {
     const m = matchPendingRows(
-      [p(1, -5_000, 'COFFEE'), p(2, -5_000, 'COFFEE')],
+      [p(1, -5_000, 'COFFEE'), p(2, -5_000, 'COFFEE SHOP')],
       [c('x', -5_000, 'COFFEE')]
     )
     expect(m.size).toBe(0)
+  })
+
+  it('pairs indistinguishable twins in order rather than calling it a tie', () => {
+    const m = matchPendingRows(
+      [p(1, -5_000, 'COFFEE'), p(2, -5_000, 'COFFEE')],
+      [c('x', -5_000, 'COFFEE'), c('y', -5_000, 'COFFEE')]
+    )
+    expect(m.size).toBe(2)
+    expect(new Set(m.values())).toEqual(new Set(['x', 'y']))
+  })
+
+  it('matches words in any script', () => {
+    expect(descriptionSimilarity('CAFÉ ROMA', 'Café Roma 22')).toBe(1)
+    expect(
+      matchPendingRows(
+        [p(1, -1_000_000, '東京カフェ')],
+        [c('x', -1_150_000, '東京カフェ 渋谷')]
+      ).get(1)
+    ).toBe('x')
+  })
+
+  it('with exactOnly refuses any change in amount', () => {
+    expect(
+      matchPendingRows([p(1, -40_000, 'DINER')], [c('x', -48_000, 'DINER')], { exactOnly: true })
+        .size
+    ).toBe(0)
   })
 
   it('pairs two identical charges one to one', () => {

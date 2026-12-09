@@ -23,6 +23,8 @@ import { canEncryptAccessUrl, decryptAccessUrl, encryptAccessUrl } from '../acce
 import {
   connections,
   accounts,
+  actionLog,
+  actionLogTransactions,
   categories,
   deletedSyncAccounts,
   holdings,
@@ -338,11 +340,13 @@ function claimImportedRows(
  * transaction we have never stored: the caller rewrites the pending row with
  * that transaction's bank fields, so it keeps its id and with it the category,
  * soft delete, transfer pair and action-log history, and no user-owned column
- * is written. A soft-deleted one never adopts: the user threw away a hold,
- * not the charge that replaced it. Unpaired ones were dropped by the bank and
- * are deleted, except a categorized one still inside the settle window: banks
- * often drop the pending entry a sync before the posted one shows up, so it
- * waits for a later sync rather than losing its category.
+ * is written. A soft-deleted one adopts only an exact-amount twin, so a
+ * delete sticks to the same charge but a released hold doesn't hide a
+ * different final amount. Unpaired ones were dropped by the bank and are
+ * deleted, except one the user categorized by hand that is still inside the
+ * settle window and has no posted twin stored already: banks often drop the
+ * pending entry a sync before the posted one shows up, so it waits for a later
+ * sync rather than losing the user's choice.
  * Returns incoming simplefinId -> adopted pending row id.
  */
 function settlePendingRows(
@@ -376,28 +380,89 @@ function settlePendingRows(
       .all()
       .map((r) => r.simplefinId)
   )
+  const fresh = incoming
+    .filter((t) => !stored.has(t.id))
+    .map((t) => ({
+      simplefinId: t.id,
+      amount: parseAmount(t.amount),
+      description: t.description,
+      date: t.posted || t.transacted_at || 0
+    }))
   const matches = matchPendingRows(
     vanished.filter((r) => r.deletedAt === null),
-    incoming
-      .filter((t) => !stored.has(t.id))
-      .map((t) => ({
-        simplefinId: t.id,
-        amount: parseAmount(t.amount),
-        description: t.description,
-        date: t.posted || t.transacted_at || 0
-      }))
+    fresh
   )
+  const taken = new Set(matches.values())
+  for (const [rowId, simplefinId] of matchPendingRows(
+    vanished.filter((r) => r.deletedAt !== null),
+    fresh.filter((c) => !taken.has(c.simplefinId)),
+    { exactOnly: true }
+  )) {
+    matches.set(rowId, simplefinId)
+  }
 
-  const waiting = (r: (typeof vanished)[number]): boolean =>
-    r.deletedAt === null &&
-    r.categoryId !== null &&
-    r.date > 0 &&
-    now - r.date <= PENDING_SETTLE_WINDOW_SECONDS
-  const dropped = vanished.filter((r) => !matches.has(r.id) && !waiting(r)).map((r) => r.id)
+  const handPicked = userCategorized(
+    tx,
+    vanished
+      .filter(
+        (r) =>
+          !matches.has(r.id) &&
+          r.deletedAt === null &&
+          r.categoryId !== null &&
+          r.date > 0 &&
+          now - r.date <= PENDING_SETTLE_WINDOW_SECONDS
+      )
+      .map((r) => r.id)
+  )
+  // a twin the bank reported while this row was still pending is stored
+  // already, so there is nothing left to wait for
+  const postedTwins = matchPendingRows(
+    vanished.filter((r) => handPicked.has(r.id)),
+    tx
+      .select({
+        simplefinId: transactions.simplefinId,
+        amount: transactions.amount,
+        description: transactions.description,
+        date: transactionDate
+      })
+      .from(transactions)
+      .where(
+        and(
+          eq(transactions.accountId, accountId),
+          eq(transactions.pending, false),
+          gte(transactionDate, now - 2 * PENDING_SETTLE_WINDOW_SECONDS)
+        )
+      )
+      .all()
+  )
+  const waiting = (id: number): boolean => handPicked.has(id) && !postedTwins.has(id)
+  const dropped = vanished.filter((r) => !matches.has(r.id) && !waiting(r.id)).map((r) => r.id)
   for (const part of chunked(dropped)) {
     tx.delete(transactions).where(inArray(transactions.id, part)).run()
   }
   return new Map([...matches].map(([rowId, simplefinId]) => [simplefinId, rowId]))
+}
+
+// rows among ids whose live category came from a manual edit
+function userCategorized(tx: Tx, ids: number[]): Set<number> {
+  if (ids.length === 0) return new Set()
+  return new Set(
+    chunked(ids).flatMap((part) =>
+      tx
+        .selectDistinct({ id: actionLogTransactions.transactionId })
+        .from(actionLogTransactions)
+        .innerJoin(actionLog, eq(actionLog.id, actionLogTransactions.entryId))
+        .where(
+          and(
+            inArray(actionLogTransactions.transactionId, part),
+            eq(actionLog.source, 'user'),
+            isNull(actionLog.undoneAt)
+          )
+        )
+        .all()
+        .map((r) => r.id)
+    )
+  )
 }
 
 // A disconnect detaches synced accounts (connectionId -> null) rather than
@@ -593,7 +658,9 @@ export async function syncConnection(): Promise<SyncResult> {
       // detector, each firing rule logs its own action_log entry, so it's undoable.
       let rulesApplied = 0
       if (rulesEnabled) {
-        rulesApplied = applyRulesInTx(tx).categorized
+        // pending rows wait: a transfer leg filed by a rule now would keep that
+        // category when it settles, and the detector only pairs uncategorized legs
+        rulesApplied = applyRulesInTx(tx, { settledOnly: true }).categorized
       }
 
       // persist this sync's errlist so the connection card can surface it; a clean

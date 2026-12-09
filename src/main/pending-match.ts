@@ -45,9 +45,9 @@ function tokens(description: string): Set<string> {
   return new Set(
     description
       .toLowerCase()
-      .split(/[^a-z0-9]+/)
+      .split(/[^\p{L}\p{N}]+/u)
       // card suffixes, store numbers and dates differ between the two versions
-      .filter((t) => t.length > 1 && !/\d/.test(t) && !NOISE.has(t))
+      .filter((t) => t.length > 1 && !/\p{N}/u.test(t) && !NOISE.has(t))
   )
 }
 
@@ -67,8 +67,13 @@ function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
   else map.set(key, [value])
 }
 
-function score(p: StoredPending, c: IncomingCandidate): { score: number; similar: boolean } | null {
+function score(
+  p: StoredPending,
+  c: IncomingCandidate,
+  exactOnly: boolean
+): { score: number; similar: boolean } | null {
   if (p.amount === 0 || Math.sign(p.amount) !== Math.sign(c.amount)) return null
+  if (exactOnly && p.amount !== c.amount) return null
   const dated = p.date > 0 && c.date > 0
   if (dated) {
     const days = (c.date - p.date) / DAY
@@ -92,20 +97,27 @@ function score(p: StoredPending, c: IncomingCandidate): { score: number; similar
  * aren't stored yet. Strongest pairs win first; a pending row whose two best
  * candidates score the same, or a candidate two pending rows tie for, is left
  * unmatched rather than guessed. An exact amount with no description overlap
- * pairs only when it's the only candidate on either side. Returns
- * pending row id -> incoming simplefinId.
+ * pairs only when it's the only candidate on either side. Ties between
+ * indistinguishable rows (same amount, date and description) pair in order,
+ * since either pairing is right. exactOnly refuses any change in amount.
+ * Returns pending row id -> incoming simplefinId.
  */
 export function matchPendingRows(
   pending: StoredPending[],
-  incoming: IncomingCandidate[]
+  incoming: IncomingCandidate[],
+  { exactOnly = false }: { exactOnly?: boolean } = {}
 ): Map<number, string> {
+  const look = (r: { amount: number; date: number; description: string }): string =>
+    `${r.amount}|${r.date}|${r.description}`
+  const pendingLook = new Map(pending.map((p) => [p.id, look(p)]))
+  const incomingLook = new Map(incoming.map((c) => [c.simplefinId, look(c)]))
   type Edge = { p: number; c: string; score: number; similar: boolean }
   const edges: Edge[] = []
   const byPending = new Map<number, Edge[]>()
   const byCandidate = new Map<string, Edge[]>()
   for (const p of pending) {
     for (const c of incoming) {
-      const s = score(p, c)
+      const s = score(p, c, exactOnly)
       if (s === null) continue
       const edge = { p: p.id, c: c.simplefinId, ...s }
       edges.push(edge)
@@ -121,10 +133,21 @@ export function matchPendingRows(
 
   const matches = new Map<number, string>()
   const taken = new Set<string>()
-  // a rival still in play with the same score makes the pair a coin flip
+  // a rival still in play with the same score makes the pair a coin flip,
+  // unless the rival is a twin of this pair's own row
+  const twin = (o: Edge, e: Edge): boolean =>
+    o.p === e.p
+      ? incomingLook.get(o.c) === incomingLook.get(e.c)
+      : pendingLook.get(o.p) === pendingLook.get(e.p)
   const tied = (list: Edge[], e: Edge): boolean =>
     list.some(
-      (o) => o !== e && o.score === e.score && viable.has(o) && !matches.has(o.p) && !taken.has(o.c)
+      (o) =>
+        o !== e &&
+        o.score === e.score &&
+        viable.has(o) &&
+        !matches.has(o.p) &&
+        !taken.has(o.c) &&
+        !twin(o, e)
     )
   for (const e of [...viable].sort((a, b) => b.score - a.score)) {
     if (matches.has(e.p) || taken.has(e.c)) continue

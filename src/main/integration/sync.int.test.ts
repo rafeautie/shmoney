@@ -350,13 +350,40 @@ describe('sync', () => {
         { id: 'posted-2', pending: 0 }
       ])
       expect(idOf('posted-1')).toBe(dinner)
-      // a deleted hold is thrown away, not passed on to the real charge
-      expect(idOf('posted-2')).not.toBe(books)
-      expect(query(`SELECT id FROM transactions WHERE id = ${books}`)).toEqual([])
-      // same row, so the logged category still undoes on the settled charge
-      await api.actionLog.undo() // the delete, whose row is gone: a no-op
+      // the same amount is the same charge, so the delete sticks
+      expect(idOf('posted-2')).toBe(books)
+      expect(
+        query(`SELECT deleted_at FROM transactions WHERE id = ${books}`)[0].deleted_at
+      ).not.toBeNull()
+      // same row, so the logged delete still undoes onto the settled charge
       await api.actionLog.undo()
-      expect(categoryOf(dinner)).toBeNull()
+      expect(txnsOf('a1')).toMatchObject([{}, {}, { id: 'posted-2', deleted_at: null }])
+    })
+
+    it('throw away a deleted hold that settles at another amount', async () => {
+      const bridge = await connect({
+        accounts: [
+          sfinAccount('a1', {}, [
+            sfinTxn('p1', '-200.00', 0, {
+              pending: true,
+              transacted_at: noon(2026, 10, 1),
+              description: 'HILTON DOWNTOWN'
+            })
+          ])
+        ]
+      })
+      await api.connection.sync()
+      const hold = idOf('p1')
+      await api.transactions.bulkDelete({ transactionIds: [hold] })
+
+      bridge.payload.accounts = [
+        sfinAccount('a1', {}, [
+          sfinTxn('posted-1', '-180.00', noon(2026, 10, 3), { description: 'HILTON DOWNTOWN' })
+        ])
+      ]
+      await guardedSync()
+      expect(txnsOf('a1')).toMatchObject([{ id: 'posted-1', deleted_at: null }])
+      expect(idOf('posted-1')).not.toBe(hold)
     })
 
     it('wait for their charge while categorized, a sync before it posts', async () => {
@@ -390,6 +417,74 @@ describe('sync', () => {
       await guardedSync()
       expect(idOf('posted-1')).toBe(dinner)
       expect(categoryOf(dinner)).toBe(food)
+    })
+
+    it('do not wait when only a rule categorized them', async () => {
+      const travel = category('Travel waits')
+      rule('Hotel', 'hotel', travel)
+      const bridge = await connect({
+        accounts: [
+          sfinAccount('a1', {}, [
+            sfinTxn('p1', '-200.00', 0, {
+              pending: true,
+              transacted_at: noon(2026, 10, 1),
+              description: 'HOTEL HOLD'
+            })
+          ])
+        ]
+      })
+      await api.connection.sync()
+      await api.rules.apply()
+      expect(categoryOf(idOf('p1'))).toBe(travel)
+
+      bridge.payload.accounts = [sfinAccount('a1', {}, [])]
+      await guardedSync()
+      expect(txnsOf('a1')).toEqual([])
+    })
+
+    it('do not wait when their posted twin is stored already', async () => {
+      const bridge = await connect({
+        accounts: [
+          sfinAccount('a1', {}, [
+            sfinTxn('p1', '-20.00', 0, {
+              pending: true,
+              transacted_at: noon(2026, 10, 1),
+              description: 'BLUE BOTTLE'
+            }),
+            sfinTxn('x', '-20.00', noon(2026, 10, 2), { description: 'BLUE BOTTLE SF' })
+          ])
+        ]
+      })
+      await api.connection.sync()
+      await api.transactions.setCategories({
+        changes: [{ transactionId: idOf('p1'), categoryId: category('Coffee twin') }]
+      })
+
+      bridge.payload.accounts = [
+        sfinAccount('a1', {}, [
+          sfinTxn('x', '-20.00', noon(2026, 10, 2), { description: 'BLUE BOTTLE SF' })
+        ])
+      ]
+      await guardedSync()
+      expect(txnsOf('a1').map((t) => t.id)).toEqual(['x'])
+    })
+
+    it('are left to settle before sync applies rules, so the detector sees transfer legs', async () => {
+      const savings = category('Savings by rule')
+      rule('Move', 'online transfer', savings)
+      await connect({
+        accounts: [
+          sfinAccount('a1', {}, [
+            sfinTxn('p1', '-50.00', 0, {
+              pending: true,
+              transacted_at: noon(2026, 10, 1),
+              description: 'ONLINE TRANSFER'
+            })
+          ])
+        ]
+      })
+      await guardedSync()
+      expect(categoryOf(idOf('p1'))).toBeNull()
     })
 
     it('are dropped when the bank stops reporting them and nothing matches', async () => {

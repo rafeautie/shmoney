@@ -172,8 +172,10 @@ export interface RuleApplyScope {
 
 // rows a run may touch: within scope and not soft-deleted. An id scope comes
 // back as one filter per slice of ids; the union of their matches is the scope.
-function baseFilters(scope?: RuleApplyScope): SQL[] {
-  const live = isNull(transactions.deletedAt)
+function baseFilters(scope?: RuleApplyScope, settledOnly = false): SQL[] {
+  const live = settledOnly
+    ? and(isNull(transactions.deletedAt), eq(transactions.pending, false))!
+    : isNull(transactions.deletedAt)
   const ids = scope?.transactionIds
   if (ids) {
     if (ids.length === 0) return [and(inArray(transactions.id, ids), live)!]
@@ -224,10 +226,11 @@ export function applyRulesInTx(
   tx: Tx,
   {
     overrideCategories = false,
-    scope
-  }: { overrideCategories?: boolean; scope?: RuleApplyScope } = {}
+    scope,
+    settledOnly = false
+  }: { overrideCategories?: boolean; scope?: RuleApplyScope; settledOnly?: boolean } = {}
 ): RulesApplyResult {
-  const bases = baseFilters(scope)
+  const bases = baseFilters(scope, settledOnly)
   const claimed = new Set<number>()
   let categorized = 0
   let rulesFired = 0
