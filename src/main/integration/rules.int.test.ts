@@ -506,7 +506,7 @@ describe('apply', () => {
     expect(categoryOf(t)).toBeNull()
   })
 
-  it('skips pending and soft-deleted rows', async () => {
+  it('skips soft-deleted rows and files pending ones', async () => {
     const target = category()
     await createRule('Live only', contains('live-only'), target)
     const pending = txn(checking, { description: 'live-only pending', pending: true })
@@ -514,7 +514,7 @@ describe('apply', () => {
     const live = txn(checking, { description: 'live-only live' })
 
     await api.rules.apply()
-    expect(categoryOf(pending)).toBeNull()
+    expect(categoryOf(pending)).toBe(target)
     expect(categoryOf(deleted)).toBeNull()
     expect(categoryOf(live)).toBe(target)
   })

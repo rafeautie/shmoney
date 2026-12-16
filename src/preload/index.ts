@@ -175,10 +175,10 @@ const api = {
      * picks; resolves to its path, or null when the save dialog was cancelled */
     exportCsv: (query: TransactionsExportQuery): Promise<string | null> =>
       ipcRenderer.invoke(IPC.transactionsExportCsv, query),
-    /** Per-row category values; skips pending rows, resolves to rows updated */
+    /** Per-row category values; skips deleted rows, resolves to rows updated */
     setCategories: (input: TransactionsSetCategoriesInput): Promise<number> =>
       ipcRenderer.invoke(IPC.transactionsSetCategories, input),
-    /** Soft delete; skips pending rows, resolves to the ids actually deleted */
+    /** Soft delete; skips deleted rows, resolves to the ids actually deleted */
     bulkDelete: (input: TransactionIdsInput): Promise<TransactionsBulkDeleteResult> =>
       ipcRenderer.invoke(IPC.transactionsBulkDelete, input),
     /** Manually create a transaction on an account; resolves to the new row id */

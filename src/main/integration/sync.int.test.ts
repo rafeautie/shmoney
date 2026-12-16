@@ -288,26 +288,210 @@ describe('sync', () => {
   })
 
   describe('pending rows', () => {
-    it('are swept when the charge posts under the same id', async () => {
+    const idOf = (simplefinId: string): number =>
+      query<{ id: number }>(`SELECT id FROM transactions WHERE simplefin_id = '${simplefinId}'`)[0]
+        .id
+
+    it('settle in place when the charge posts under the same id', async () => {
       const bridge = await connect({
         accounts: [sfinAccount('a1', {}, [sfinTxn('p1', '-20.00', 0, { pending: true })])]
       })
       await api.connection.sync()
       expect(txnsOf('a1')).toMatchObject([{ id: 'p1', pending: 1 }])
+      const id = idOf('p1')
 
       bridge.payload.accounts = [
         sfinAccount('a1', {}, [sfinTxn('p1', '-20.00', noon(2026, 10, 4))])
       ]
       await guardedSync()
       expect(txnsOf('a1')).toMatchObject([{ id: 'p1', pending: 0 }])
+      expect(idOf('p1')).toBe(id)
     })
 
-    it('are swept when the charge posts under a different id, and settled rows are left alone', async () => {
+    it('keep the category, delete and history when the charge posts under a new id', async () => {
       const bridge = await connect({
         accounts: [
           sfinAccount('a1', {}, [
             sfinTxn('old', '-5.00', noon(2026, 9, 20)),
-            sfinTxn('p1', '-20.00', 0, { pending: true })
+            sfinTxn('p1', '-40.00', 0, {
+              pending: true,
+              transacted_at: noon(2026, 10, 1),
+              description: 'THE DINER'
+            }),
+            sfinTxn('p2', '-12.00', 0, {
+              pending: true,
+              transacted_at: noon(2026, 10, 1),
+              description: 'BOOKSHOP'
+            })
+          ])
+        ]
+      })
+      await api.connection.sync()
+      const dinner = idOf('p1')
+      const books = idOf('p2')
+      const food = category('Dining')
+      await api.transactions.setCategories({
+        changes: [{ transactionId: dinner, categoryId: food }]
+      })
+      await api.transactions.bulkDelete({ transactionIds: [books] })
+
+      bridge.payload.accounts = [
+        sfinAccount('a1', {}, [
+          sfinTxn('old', '-5.00', noon(2026, 9, 20)),
+          // the tip lands on the settled charge
+          sfinTxn('posted-1', '-48.00', noon(2026, 10, 3), { description: 'THE DINER #12' }),
+          sfinTxn('posted-2', '-12.00', noon(2026, 10, 2), { description: 'BOOKSHOP 88' })
+        ])
+      ]
+      await guardedSync()
+      expect(txnsOf('a1')).toMatchObject([
+        { id: 'old' },
+        { id: 'posted-1', amount: -48_000, pending: 0, category_id: food, deleted_at: null },
+        { id: 'posted-2', pending: 0 }
+      ])
+      expect(idOf('posted-1')).toBe(dinner)
+      // the same amount is the same charge, so the delete sticks
+      expect(idOf('posted-2')).toBe(books)
+      expect(
+        query(`SELECT deleted_at FROM transactions WHERE id = ${books}`)[0].deleted_at
+      ).not.toBeNull()
+      // same row, so the logged delete still undoes onto the settled charge
+      await api.actionLog.undo()
+      expect(txnsOf('a1')).toMatchObject([{}, {}, { id: 'posted-2', deleted_at: null }])
+    })
+
+    it('throw away a deleted hold that settles at another amount', async () => {
+      const bridge = await connect({
+        accounts: [
+          sfinAccount('a1', {}, [
+            sfinTxn('p1', '-200.00', 0, {
+              pending: true,
+              transacted_at: noon(2026, 10, 1),
+              description: 'HILTON DOWNTOWN'
+            })
+          ])
+        ]
+      })
+      await api.connection.sync()
+      const hold = idOf('p1')
+      await api.transactions.bulkDelete({ transactionIds: [hold] })
+
+      bridge.payload.accounts = [
+        sfinAccount('a1', {}, [
+          sfinTxn('posted-1', '-180.00', noon(2026, 10, 3), { description: 'HILTON DOWNTOWN' })
+        ])
+      ]
+      await guardedSync()
+      expect(txnsOf('a1')).toMatchObject([{ id: 'posted-1', deleted_at: null }])
+      expect(idOf('posted-1')).not.toBe(hold)
+    })
+
+    it('wait for their charge while categorized, a sync before it posts', async () => {
+      const bridge = await connect({
+        accounts: [
+          sfinAccount('a1', {}, [
+            sfinTxn('p1', '-40.00', 0, {
+              pending: true,
+              transacted_at: noon(2026, 10, 1),
+              description: 'THE DINER'
+            })
+          ])
+        ]
+      })
+      await api.connection.sync()
+      const dinner = idOf('p1')
+      const food = category('Dining waits')
+      await api.transactions.setCategories({
+        changes: [{ transactionId: dinner, categoryId: food }]
+      })
+
+      bridge.payload.accounts = [sfinAccount('a1', {}, [])]
+      await guardedSync()
+      expect(txnsOf('a1')).toMatchObject([{ id: 'p1', pending: 1, category_id: food }])
+
+      bridge.payload.accounts = [
+        sfinAccount('a1', {}, [
+          sfinTxn('posted-1', '-46.00', noon(2026, 10, 3), { description: 'THE DINER' })
+        ])
+      ]
+      await guardedSync()
+      expect(idOf('posted-1')).toBe(dinner)
+      expect(categoryOf(dinner)).toBe(food)
+    })
+
+    it('do not wait when only a rule categorized them', async () => {
+      const travel = category('Travel waits')
+      rule('Hotel', 'hotel', travel)
+      const bridge = await connect({
+        accounts: [
+          sfinAccount('a1', {}, [
+            sfinTxn('p1', '-200.00', 0, {
+              pending: true,
+              transacted_at: noon(2026, 10, 1),
+              description: 'HOTEL HOLD'
+            })
+          ])
+        ]
+      })
+      await api.connection.sync()
+      await api.rules.apply()
+      expect(categoryOf(idOf('p1'))).toBe(travel)
+
+      bridge.payload.accounts = [sfinAccount('a1', {}, [])]
+      await guardedSync()
+      expect(txnsOf('a1')).toEqual([])
+    })
+
+    it('do not wait when their posted twin is stored already', async () => {
+      const bridge = await connect({
+        accounts: [
+          sfinAccount('a1', {}, [
+            sfinTxn('p1', '-20.00', 0, {
+              pending: true,
+              transacted_at: noon(2026, 10, 1),
+              description: 'BLUE BOTTLE'
+            }),
+            sfinTxn('x', '-20.00', noon(2026, 10, 2), { description: 'BLUE BOTTLE SF' })
+          ])
+        ]
+      })
+      await api.connection.sync()
+      await api.transactions.setCategories({
+        changes: [{ transactionId: idOf('p1'), categoryId: category('Coffee twin') }]
+      })
+
+      bridge.payload.accounts = [
+        sfinAccount('a1', {}, [
+          sfinTxn('x', '-20.00', noon(2026, 10, 2), { description: 'BLUE BOTTLE SF' })
+        ])
+      ]
+      await guardedSync()
+      expect(txnsOf('a1').map((t) => t.id)).toEqual(['x'])
+    })
+
+    it('are left to settle before sync applies rules, so the detector sees transfer legs', async () => {
+      const savings = category('Savings by rule')
+      rule('Move', 'online transfer', savings)
+      await connect({
+        accounts: [
+          sfinAccount('a1', {}, [
+            sfinTxn('p1', '-50.00', 0, {
+              pending: true,
+              transacted_at: noon(2026, 10, 1),
+              description: 'ONLINE TRANSFER'
+            })
+          ])
+        ]
+      })
+      await guardedSync()
+      expect(categoryOf(idOf('p1'))).toBeNull()
+    })
+
+    it('are dropped when the bank stops reporting them and nothing matches', async () => {
+      const bridge = await connect({
+        accounts: [
+          sfinAccount('a1', {}, [
+            sfinTxn('p1', '-20.00', 0, { pending: true, description: 'HOTEL HOLD' })
           ])
         ]
       })
@@ -315,12 +499,12 @@ describe('sync', () => {
 
       bridge.payload.accounts = [
         sfinAccount('a1', {}, [
-          sfinTxn('old', '-5.00', noon(2026, 9, 20)),
-          sfinTxn('posted-1', '-20.00', noon(2026, 10, 4))
+          sfinTxn('a', '-7.00', noon(2026, 10, 4), { description: 'COFFEE' }),
+          sfinTxn('b', '-9.00', noon(2026, 10, 4), { description: 'LUNCH' })
         ])
       ]
       await guardedSync()
-      expect(txnsOf('a1').map((t) => t.id)).toEqual(['old', 'posted-1'])
+      expect(txnsOf('a1').map((t) => t.id)).toEqual(['a', 'b'])
     })
   })
 

@@ -40,14 +40,7 @@ function phraseCounter(): (phrase: string) => number {
     db
       .select({ description: transactions.description, n: sql<number>`count(*)` })
       .from(transactions)
-      .where(
-        and(
-          isNull(transactions.deletedAt),
-          eq(transactions.pending, false),
-          notTransferSql(),
-          notOpeningSql()
-        )
-      )
+      .where(and(isNull(transactions.deletedAt), notTransferSql(), notOpeningSql()))
       .groupBy(transactions.description)
       .all()
   )

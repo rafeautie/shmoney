@@ -193,8 +193,6 @@ export function TransactionsTable({
             )
           }
           rowClassName={transferRowClass}
-          // pending rows can't be selected: sync drops and re-inserts them, so bulk edits would be lost
-          enableRowSelection={(row) => !row.original.pending}
           rowSelection={rowSelection}
           onRowSelectionChange={setRowSelection}
           getRowId={(transaction) => String(transaction.id)}

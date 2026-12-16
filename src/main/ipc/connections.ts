@@ -23,6 +23,8 @@ import { canEncryptAccessUrl, decryptAccessUrl, encryptAccessUrl } from '../acce
 import {
   connections,
   accounts,
+  actionLog,
+  actionLogTransactions,
   categories,
   deletedSyncAccounts,
   holdings,
@@ -38,6 +40,7 @@ import {
   type SfinAccountSet
 } from '../simplefin'
 import { IMPORT_ID_PREFIX, matchImportedRows } from '../import/dedupe'
+import { matchPendingRows, PENDING_SETTLE_WINDOW_SECONDS } from '../pending-match'
 import { balanceDeltaWhere, withDerivedBalance } from '../accounts/balance'
 import { transactionDate } from '../db/expressions'
 import {
@@ -322,11 +325,143 @@ function claimImportedRows(
 
   return matchImportedRows(
     incoming
-      // pending rows are dropped and re-added by id on every sync, which would
-      // take the claimed row's category with them; let the charge post first
+      // a pending charge's amount and date can still change; let it post first,
+      // and settlePendingRows retires the pending twin
       .filter((t) => !(t.pending ?? false) && !stored.has(t.id))
       .map((t) => ({ simplefinId: t.id, posted: t.posted, amount: parseAmount(t.amount) })),
     candidates
+  )
+}
+
+/**
+ * Reconciles this account's stored pending rows with the incoming payload.
+ * A row whose id is still reported upserts in place as usual. One the bank
+ * stopped reporting is paired by content (matchPendingRows) with an incoming
+ * transaction we have never stored: the caller rewrites the pending row with
+ * that transaction's bank fields, so it keeps its id and with it the category,
+ * soft delete, transfer pair and action-log history, and no user-owned column
+ * is written. A soft-deleted one adopts only an exact-amount twin, so a
+ * delete sticks to the same charge but a released hold doesn't hide a
+ * different final amount. Unpaired ones were dropped by the bank and are
+ * deleted, except one the user categorized by hand that is still inside the
+ * settle window and has no posted twin stored already: banks often drop the
+ * pending entry a sync before the posted one shows up, so it waits for a later
+ * sync rather than losing the user's choice.
+ * Returns incoming simplefinId -> adopted pending row id.
+ */
+function settlePendingRows(
+  tx: Tx,
+  accountId: number,
+  incoming: SfinAccountSet['accounts'][number]['transactions'],
+  now: number
+): Map<string, number> {
+  const reported = new Set(incoming.map((t) => t.id))
+  const vanished = tx
+    .select({
+      id: transactions.id,
+      simplefinId: transactions.simplefinId,
+      amount: transactions.amount,
+      description: transactions.description,
+      date: transactionDate,
+      categoryId: transactions.categoryId,
+      deletedAt: transactions.deletedAt
+    })
+    .from(transactions)
+    .where(and(eq(transactions.accountId, accountId), eq(transactions.pending, true)))
+    .all()
+    .filter((r) => !reported.has(r.simplefinId))
+  if (vanished.length === 0) return new Map()
+
+  const stored = new Set(
+    tx
+      .select({ simplefinId: transactions.simplefinId })
+      .from(transactions)
+      .where(eq(transactions.accountId, accountId))
+      .all()
+      .map((r) => r.simplefinId)
+  )
+  const fresh = incoming
+    .filter((t) => !stored.has(t.id))
+    .map((t) => ({
+      simplefinId: t.id,
+      amount: parseAmount(t.amount),
+      description: t.description,
+      date: t.posted || t.transacted_at || 0
+    }))
+  const matches = matchPendingRows(
+    vanished.filter((r) => r.deletedAt === null),
+    fresh
+  )
+  const taken = new Set(matches.values())
+  for (const [rowId, simplefinId] of matchPendingRows(
+    vanished.filter((r) => r.deletedAt !== null),
+    fresh.filter((c) => !taken.has(c.simplefinId)),
+    { exactOnly: true }
+  )) {
+    matches.set(rowId, simplefinId)
+  }
+
+  const handPicked = userCategorized(
+    tx,
+    vanished
+      .filter(
+        (r) =>
+          !matches.has(r.id) &&
+          r.deletedAt === null &&
+          r.categoryId !== null &&
+          r.date > 0 &&
+          now - r.date <= PENDING_SETTLE_WINDOW_SECONDS
+      )
+      .map((r) => r.id)
+  )
+  // a twin the bank reported while this row was still pending is stored
+  // already, so there is nothing left to wait for
+  const postedTwins = matchPendingRows(
+    vanished.filter((r) => handPicked.has(r.id)),
+    tx
+      .select({
+        simplefinId: transactions.simplefinId,
+        amount: transactions.amount,
+        description: transactions.description,
+        date: transactionDate
+      })
+      .from(transactions)
+      .where(
+        and(
+          eq(transactions.accountId, accountId),
+          eq(transactions.pending, false),
+          gte(transactionDate, now - 2 * PENDING_SETTLE_WINDOW_SECONDS)
+        )
+      )
+      .all()
+  )
+  const waiting = (id: number): boolean => handPicked.has(id) && !postedTwins.has(id)
+  const dropped = vanished.filter((r) => !matches.has(r.id) && !waiting(r.id)).map((r) => r.id)
+  for (const part of chunked(dropped)) {
+    tx.delete(transactions).where(inArray(transactions.id, part)).run()
+  }
+  return new Map([...matches].map(([rowId, simplefinId]) => [simplefinId, rowId]))
+}
+
+// rows among ids whose live category came from a manual edit
+function userCategorized(tx: Tx, ids: number[]): Set<number> {
+  if (ids.length === 0) return new Set()
+  return new Set(
+    chunked(ids).flatMap((part) =>
+      tx
+        .selectDistinct({ id: actionLogTransactions.transactionId })
+        .from(actionLogTransactions)
+        .innerJoin(actionLog, eq(actionLog.id, actionLogTransactions.entryId))
+        .where(
+          and(
+            inArray(actionLogTransactions.transactionId, part),
+            eq(actionLog.source, 'user'),
+            isNull(actionLog.undoneAt)
+          )
+        )
+        .all()
+        .map((r) => r.id)
+    )
   )
 }
 
@@ -449,17 +584,23 @@ export async function syncConnection(): Promise<SyncResult> {
           .returning()
           .all()
 
-        // pending transaction ids aren't stable once they post; drop and re-add
-        tx.delete(transactions)
-          .where(and(eq(transactions.accountId, accountRow.id), eq(transactions.pending, true)))
-          .run()
-
         // Adopt rows the user imported by hand before the bank reported them.
         // Imported ids are namespaced, so the upsert below can't recognise those
-        // rows and would leave a second copy of every one. Runs after the pending
-        // sweep so its deletes can't strand a claim on a row that no longer exists.
+        // rows and would leave a second copy of every one.
         const claims = claimImportedRows(tx, accountRow.id, account.transactions)
         matchedImports += claims.size
+
+        // a pending row the bank stopped reporting either became one of this
+        // payload's new transactions (adopted in place, keeping the user's work)
+        // or was dropped by the bank. Runs after the import claims so a charge
+        // that settles onto an imported row doesn't also settle onto its pending
+        // twin and leave two copies; that twin is dropped instead.
+        const adoptions = settlePendingRows(
+          tx,
+          accountRow.id,
+          account.transactions.filter((t) => !claims.has(t.id)),
+          now
+        )
 
         for (const txn of account.transactions) {
           // txnValues must never include categoryId or deletedAt: the upsert below
@@ -478,7 +619,7 @@ export async function syncConnection(): Promise<SyncResult> {
           // category, the edits and the action-log history already pointing at it,
           // and takes the bank's id so every later sync updates it through the
           // ordinary upsert. txnValues writes no user-owned column, as above.
-          const claimed = claims.get(txn.id)
+          const claimed = claims.get(txn.id) ?? adoptions.get(txn.id)
           if (claimed !== undefined) {
             tx.update(transactions).set(txnValues).where(eq(transactions.id, claimed)).run()
             continue
@@ -517,7 +658,9 @@ export async function syncConnection(): Promise<SyncResult> {
       // detector, each firing rule logs its own action_log entry, so it's undoable.
       let rulesApplied = 0
       if (rulesEnabled) {
-        rulesApplied = applyRulesInTx(tx).categorized
+        // pending rows wait: a transfer leg filed by a rule now would keep that
+        // category when it settles, and the detector only pairs uncategorized legs
+        rulesApplied = applyRulesInTx(tx, { settledOnly: true }).categorized
       }
 
       // persist this sync's errlist so the connection card can surface it; a clean
